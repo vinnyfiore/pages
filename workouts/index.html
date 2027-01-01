@@ -141,6 +141,7 @@ dialog .go{margin-top:12px}.two{display:flex;justify-content:space-between;gap:1
 .pf{fill:var(--prop)}.pk{stroke:var(--prop);stroke-width:4.5;stroke-linecap:round}
 .tr{fill:none;stroke:var(--arrow);stroke-width:3;stroke-dasharray:1 6;stroke-linecap:round}
 .ta{fill:none;stroke:var(--arrow);stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round}
+.tw{fill:none;stroke:var(--prop);stroke-width:4.5;stroke-linecap:round}.pc{fill:var(--mat)}
 </style></head>
 <body><div id="app"></div><dialog id="sheet"></dialog><div id="toast" role="status" hidden></div>
 <script>"use strict";
@@ -156,15 +157,15 @@ const headOf = (h, t, n = 0) => { const s = shoulderOf(h, t); return [s[0] + Mat
 
 const BASE = { h: [0, 62], t: 0, n: 0, c: 0, a: [4, 64], b: [0, 64], f: [2, 3], g: [-3, 3], ab: -1, bb: -1, kb: 1, ba: 0, z: 1 };
 
-function joint(p, q, len, bend, outward) {
+function joint(p, q, len, bend, outward, lift = -0.6) {
   let dx = q[0] - p[0], dy = q[1] - p[1], d = Math.hypot(dx, dy) || 0.01;
   const max = len * 2 - 0.05;
   if (d > max) { q = [p[0] + dx / d * max, p[1] + dy / d * max]; dx = q[0] - p[0]; dy = q[1] - p[1]; d = max; }
   const off = Math.sqrt(Math.max(0, len * len - d * d / 4));
   const m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], u = [-dy / d, dx / d];
   if (outward) { // front view: elbows and knees point away from the midline
-    const s = u[0] * outward - u[1] * 0.6 >= 0 ? 1 : -1;
-    return [[m[0] + u[0] * off * s, m[1] + u[1] * off * s], q];
+    const s = u[0] * outward + u[1] * lift >= 0 ? 1 : -1;
+    return [[m[0] + u[0] * off * s * Math.abs(bend), m[1] + u[1] * off * s * Math.abs(bend)], q];
   }
   return [[m[0] + u[0] * off * bend, m[1] + u[1] * off * bend], q];
 }
@@ -194,19 +195,21 @@ function solve(ex, pose) {
   const at = (v, o) => v.a !== undefined ? polar(o, v.a, v.l) : v;
   let [ea, a] = joint(sa, at(pose.a, s), L.arm, pose.ab, ex.front && 1);
   let [eb, b] = joint(sb, at(pose.b, s), L.arm, pose.bb, ex.front && -1);
-  const [kf, f] = joint(ha, at(pose.f, pose.h), L.leg, pose.kb, ex.front && 1);
-  const [kg, g] = joint(hb, at(pose.g, pose.h), L.leg, pose.kb, ex.front && -1);
+  let [kf, f] = joint(ha, at(pose.f, pose.h), L.leg, pose.kb, ex.front && 1, 0.6);
+  let [kg, g] = joint(hb, at(pose.g, pose.h), L.leg, pose.kb, ex.front && -1, 0.6);
+  if (ex.kneel) { kf = f = [9, 4]; kg = g = [-9, 4]; } // shins point away from the viewer
   if (pose.e) { ea = pose.e; eb = [-pose.e[0], pose.e[1]]; } // explicit elbows, front view
   const grip = ex.bell === 'both' ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] : a;
-  const off = ex.bo ?? 12;
+  const off = ex.towel ? 25 : ex.bo ?? 12;
   const bell = pose.bell || [grip[0] + Math.sin(pose.ba * RAD) * off, grip[1] - Math.cos(pose.ba * RAD) * off];
   const mid = [(pose.h[0] + s[0]) / 2 + r * pose.c, (pose.h[1] + s[1]) / 2 + q * pose.c];
-  return { h: pose.h, s, hd, sa, sb, ha, hb, ea, a, eb, b, kf, f, kg, g, bell, mid, ba: pose.ba, z: pose.z };
+  return { grip, h: pose.h, s, hd, sa, sb, ha, hb, ea, a, eb, b, kf, f, kg, g, bell, mid, ba: pose.ba, z: pose.z };
 }
 
 const pt = p => p[0].toFixed(1) + ' ' + (-p[1]).toFixed(1);
 const line = (c, ...ps) => `<path class="${c}" d="M${ps.map(pt).join('L')}"/>`;
 function footEnd(ex, k, f) {
+  if (ex.kneel) return f;
   if (ex.front) return [f[0] + (f[0] < 0 ? -5 : 5), f[1]];
   if (f[1] < 5 && Math.abs(k[0] - f[0]) < Math.abs(k[1] - f[1]) * 1.6) return [f[0] + 9, f[1]];
   const d = Math.hypot(f[0] - k[0], f[1] - k[1]) || 1;
@@ -215,25 +218,28 @@ function footEnd(ex, k, f) {
 const bellSvg = (p, ba, gripped) => `<g transform="translate(${pt(p).replace(' ', ',')}) rotate(${(-ba).toFixed(1)})">${gripped ? '' : '<path class="bh" d="M-5.5 -5L-4.5 -12.5Q0 -15 4.5 -12.5L5.5 -5"/>'}<circle class="bl" r="9.2"/></g>`;
 
 const PROPS = {
+  post: () => '<circle class="pf" cx="0" cy="-9" r="8"/><circle class="pc" cx="0" cy="-9" r="3"/>',
+  rod: (j) => `<circle class="pf" cx="${j.a[0].toFixed(1)}" cy="${(-j.a[1]).toFixed(1)}" r="5"/>`,
   chair: () => '<path class="pr" d="M20 0V-30H52V0M52 -30V-62"/>',
-  bottle: () => '<path class="pf" d="M39 0v-17q0 -3 3 -4v-5h5v5q3 1 3 4V0z"/>',
   stick: (j) => `<path class="pk" d="M${pt([j.b[0] - 16, j.b[1]])}L${pt([j.a[0] + 16, j.a[1]])}"/>`,
 };
 
 function body(ex, pose) {
   const j = solve(ex, pose), near = 'nl', far = ex.front ? 'nl' : 'fl';
-  const bell = ex.bell ? bellSvg(j.bell, j.ba, ex.bo !== undefined) : '';
+  const towel = ex.towel ? line('tw', j.grip, [j.bell[0] + (j.grip[0] - j.bell[0]) * 0.48, j.bell[1] + (j.grip[1] - j.bell[1]) * 0.48]) + (ex.front ? line('tw', j.a, j.b) : '') : '';
+  const bell = ex.bell ? towel + bellSvg(j.bell, j.ba, ex.bo !== undefined) : '';
   const torso = ex.front
     ? `<path class="tf" d="M${pt(j.sa)}L${pt(j.sb)}L${pt(j.hb)}L${pt(j.ha)}Z"/>`
     : `<path class="ts" d="M${pt(j.h)}Q${pt([2 * j.mid[0] - (j.h[0] + j.s[0]) / 2, 2 * j.mid[1] - (j.h[1] + j.s[1]) / 2])} ${pt(j.s)}"/>`;
   const leg = (c, h, k, f) => line(c, h, k, f, footEnd(ex, k, f));
-  const under = ex.prop && ex.prop !== 'stick' ? PROPS[ex.prop]() : '';
+  const held = ex.prop === 'stick' || ex.prop === 'rod' ? PROPS[ex.prop](j) : '';
+  const under = ex.prop && !held ? PROPS[ex.prop]() : '';
   const head = `<circle class="hd" cx="${j.hd[0].toFixed(1)}" cy="${(-j.hd[1]).toFixed(1)}" r="9"/>`;
   const arm = (c, ...ps) => line('ol', ...ps) + line(c, ...ps);
   const farBits = line(far, j.sb, j.eb, j.b) + leg(far, j.hb, j.kg, j.g);
   const nearArm = arm(near, j.sa, j.ea, j.a);
-  if (ex.front) return under + (j.z < 0 ? bell : '') + farBits + line('ol', j.ha, j.kf, j.f) + leg(near, j.ha, j.kf, j.f) + torso + head + nearArm + arm(far, j.sb, j.eb, j.b) + (ex.prop === 'stick' ? PROPS.stick(j) : '') + (j.z < 0 ? '' : bell);
-  return (ex.prop === 'chair' ? under + farBits : farBits + under) + (j.z < 0 ? bell : '') + leg(near, j.ha, j.kf, j.f) + torso + head + (ex.bell === 'both' ? bell + nearArm : nearArm + (j.z < 0 ? '' : bell));
+  if (ex.front) return under + (j.z < 0 ? bell : '') + farBits + line('ol', j.ha, j.kf, j.f) + leg(near, j.ha, j.kf, j.f) + torso + head + nearArm + arm(far, j.sb, j.eb, j.b) + held + (j.z < 0 ? '' : bell);
+  return (ex.prop === 'chair' ? under + farBits : farBits + under) + (j.z < 0 ? bell : '') + leg(near, j.ha, j.kf, j.f) + torso + head + (ex.bell === 'both' ? (j.z < 0 ? '' : bell) + nearArm : nearArm + (j.z < 0 ? '' : bell)) + held;
 }
 
 const ease = t => (1 - Math.cos(Math.PI * t)) / 2;
@@ -251,7 +257,7 @@ function prep(ex) {
     const j = solve(ex, poseAt(ex, Math.min(u, end - (ex.loop ? 1e-6 : 0))));
     for (const p of [j.h, j.s, j.ea, j.a, j.eb, j.b, j.kf, j.f, j.kg, j.g]) { x0 = Math.min(x0, p[0] - 6); x1 = Math.max(x1, p[0] + 6); y0 = Math.min(y0, p[1] - 6); y1 = Math.max(y1, p[1] + 6); }
     for (const [p, r] of [[j.hd, 10], ...(ex.bell ? [[j.bell, 15]] : [])]) { x0 = Math.min(x0, p[0] - r); x1 = Math.max(x1, p[0] + r); y0 = Math.min(y0, p[1] - r); y1 = Math.max(y1, p[1] + r); }
-    if (ex.tr) path.push(j[ex.tr]);
+    if (ex.tr && u <= (ex.trk ?? end) + 1e-6) path.push(j[ex.tr]);
   }
   if (ex.prop === 'chair') { x1 = Math.max(x1, 58); y1 = Math.max(y1, 66); }
   if (ex.prop === 'stick') { x0 -= 14; x1 += 14; }
@@ -268,7 +274,8 @@ function viewBox(ex, aspect, min = 0) {
   const H = w / aspect, bottom = ex.above ? (y0 + y1) / 2 - H / 2 : Math.max(y0 - 6 - (H - h) * 0.35, y0 - 40);
   return [cx - w / 2, -(bottom + H), w, H].map(v => v.toFixed(1)).join(' ');
 }
-const ground = ex => ex.above ? '<rect class="mat" x="-38" y="-146" width="76" height="154" rx="6"/>' : '<path class="gr" d="M-400 0.8H400"/>';
+const ground = ex => (ex.kneel ? '<rect class="mat" x="-30" y="-2" width="60" height="6" rx="3"/>' : '') + (ex.above ? '<rect class="mat" x="-38" y="-146" width="76" height="154" rx="6"/>' : '<path class="gr" d="M-400 0.8H400"/>');
+const viewTag = ex => ex.above ? 'Seen from above' : ex.kneel ? 'Kneeling, seen from the front' : '';
 
 function trace(ex) {
   const P = ex.path; if (!P.length) return '';
@@ -287,6 +294,8 @@ function still(id, k, aspect = 1, arrow = false) {
 }
 const stepFrames = id => { const ex = EX[id]; return ex.st || ex.K.map((_, i) => i); };
 
+const arrowStep = id => EX[id].trk ?? stepFrames(id).at(-1); // the frame the movement arrow ends on
+
 // Animated figure. Returns a stop function.
 function animate(el, id, aspect) {
   const ex = prep(EX[id]);
@@ -298,7 +307,7 @@ function animate(el, id, aspect) {
   const tick = now => {
     raf = requestAnimationFrame(tick);
     if (now - last < 30) return; last = now;
-    const t = now - t0;
+    const t = Math.max(0, now - t0); // the first frame can be stamped before t0
     if (ex.loop) return draw((t / seg) % ex.K.length);
     const span = segs * seg + hold, c = t % (2 * span), back = c > span, v = Math.min(back ? c - span : c, segs * seg) / seg;
     const u = back ? segs - v : v, i = Math.min(Math.floor(u), segs - 1);
@@ -324,116 +333,150 @@ const HINGE = { h: [-16, 52], t: 62, f: [0, 3], g: [-4, 3] };
 const ring = (n, fn) => Array.from({ length: n }, (_, i) => fn(i / n * 2 * Math.PI));
 const WIDE = { f: [13, 3], g: [-13, 3] };
 
-const circleHips = o => {
-  const x = Math.cos(o) * 32, y = 62 + Math.sin(o) * 10;
-  return { ...WIDE, a: [Math.max(x, 7), y + 2], b: [Math.min(x, -7), y + 2], bell: [x, y - 10], z: Math.sin(o) > 0.15 ? -1 : 1 };
+const circleHips = (o, dy = 0) => {
+  const x = Math.cos(o) * 32, y = 62 - dy + Math.sin(o) * 10;
+  return { ...WIDE, h: [0, 62 - dy], a: [Math.max(x, 7), y + 2], b: [Math.min(x, -7), y + 2], bell: [x, y - 10], z: Math.sin(o) > 0.15 ? -1 : 1 };
 };
+
+const SIT = { front: 1, above: 1, prop: 'post' };
+const PROP = { a: [25, 70], b: [-25, 70] };
+const TUCK = { f: [6, 30], g: [-6, 30], kb: 0.45 };
+const TAP = { prop: 'chair', loop: 1, ms: 620, tr: 'f', trk: 1, key: 1, st: [0, 1] };
+const taps = (down, up, foot = [30, 33]) => [{ ...down }, { ...up, f: foot }, { ...down }, { ...up, g: [foot[0] - 1, foot[1]] }];
+const PRONE = { h: [-10, 9], t: 89, f: [-69, 9], g: [-69, 9] };
 
 // Each exercise: name, one plain cue, keyframes K. tr = point whose path is drawn as an arrow.
 const EX = {
+  sideDip: { name: 'Side plank dips', cue: 'Side plank, top hand on your hip. Lower your hips, then lift them back up.', tr: 'h',
+    K: [plank(LOW, { a: [58, 2], b: [5, 25], kb: 0 }), plank(LOW, { a: [58, 2], b: [5, 18], kb: 0 }, 9)] },
+  sidePlank: { name: 'Side plank', cue: 'On one forearm, top hand on your hip. Hips high, body straight.', K: [plank(LOW, { a: [58, 2], b: [5, 25] })] },
+  spider: { name: 'Spider-Mans', cue: 'Push-up position. Step one foot up beside your hand, knee by your elbow, then switch.', hold: 120, ms: 700, tr: 'f',
+    K: [plank(HIGH, { g: [20, 6] }), plank(HIGH, { f: [20, 6] })] },
+  wideClimber: { name: 'Wide climbers', cue: 'Push-up position. Drive one knee out wide toward the elbow on that side, then switch.', front: 1, above: 1, hold: 40, ms: 520, tr: 'f',
+    K: [{ a: [19, 122], b: [-19, 122], f: [9, 3], g: [-25, 52] }, { a: [19, 122], b: [-19, 122], f: [25, 52], g: [-9, 3] }] },
+  twist: { name: 'Russian twists', cue: 'Sit leaning back, hands clasped at your chest. Turn side to side.', front: 1, above: 1, hold: 60, ms: 700, tr: 'a',
+    K: [-1, 1].map(d => ({ t: 5 * d, a: [20 * d + 3, 84], b: [20 * d - 3, 84], f: [8, 10], g: [-8, 10], kb: 0.4 })) },
+  reverse: { name: 'Reverse crunches', cue: 'Start with legs out low. Bring your knees in and curl your hips off the floor. Keep knees together.', tr: 'f', st: [0, 2],
+    K: [{ ...LIE, f: A(7, 60), g: A(8, 60) }, { ...LIE, f: [28, 37], g: [26, 37] }, { h: [-2, 21], t: -108, c: -4, ...hands2([-6, 4]), f: [3, 58], g: [1, 58] }] },
+  suitcase: { name: 'Suitcase crunches', cue: 'Lean back on your hands. Pull your knees and chest together, then stretch back out.', tr: 'f',
+    K: [{ h: [0, 8], t: -56, a: [-40, 3], b: [-41, 3], f: A(9, 60), g: A(10, 60) }, { h: [0, 8], t: -36, c: -3, a: [-40, 3], b: [-41, 3], f: [20, 25], g: [18, 25] }] },
+  // towel threaded through the handle, one end in each hand
+  rowTowel: { name: 'Standing rows', cue: 'Hold the towel ends. Lean forward, back flat. Pull your elbows back past your ribs.', bell: 'both', towel: 1, tr: 'bell',
+    K: [{ h: [-14, 58], t: 46, ...hands2([18, 50]) }, { h: [-14, 58], t: 46, ...hands2([2, 69]) }] },
+  pullTowel: { name: 'High pulls', cue: 'Hold the towel ends. Pull straight up to your chest, elbows high and wide.', bell: 'both', towel: 1, front: 1, tr: 'bell',
+    K: [{ ...WIDE, a: [7, 65], b: [-7, 65], e: [17, 85] }, { ...WIDE, a: [10, 98], b: [-10, 98], e: [30, 108] }] },
+  triExt: { name: 'Tricep extensions', cue: 'Hold the towel ends overhead, bell behind you. Keep upper arms still and straighten your elbows.', bell: 'both', towel: 1, tr: 'a',
+    K: [{ ...hands2([-16, 117]), ba: -12, z: -1 }, { ...hands2([1, 143]), ba: -38, z: -1 }] },
+  hammerCurl: { name: 'Hammer curls', cue: 'One hand holds the towel, thumb side up. Curl without moving your elbow. Then switch hands.', bell: 'one', towel: 1, tr: 'a',
+    K: [{ a: [11, 66] }, { a: [30, 84] }, { a: [20, 101] }] },
+  sideSwing: { name: 'Side swings', cue: 'Both hands on the handle. Swing the bell up to one side at shoulder height, then let it drop.', guess: 1, bell: 'both', front: 1, tr: 'bell', st: [0, 2], hold: 60, ms: 600,
+    K: [{ ...WIDE, a: [5, 65], b: [-5, 65], bell: [0, 53] }, { ...WIDE, a: [27, 76], b: [18, 76], bell: [31, 66], ba: 40 }, { ...WIDE, t: 3, a: [40, 102], b: [27, 100], bell: [50, 103], ba: 88 }] },
+  atwChop: { name: 'Around the world + chop', cue: 'Pass the bell around your waist, bring it up over one shoulder, then chop it back down.', guess: 1, bell: 'both', front: 1, loop: 1, ms: 260, tr: 'bell', key: 9, st: [5, 9, 11],
+    K: [...ring(8, o => circleHips(o + Math.PI)), { ...WIDE, a: [24, 80], b: [18, 78], bell: [29, 70] }, { ...WIDE, t: 5, a: [27, 108], b: [18, 106], bell: [30, 118] }, { ...WIDE, a: [8, 90], b: [0, 90], bell: [6, 80] }, { ...WIDE, h: [-2, 57], t: -10, a: [-16, 54], b: [-23, 54], bell: [-21, 43] }] },
+  curlThrow: { name: 'Curl to overhead', cue: 'Curl to your chest, then drive it overhead. Keep both hands on the bell.', bell: 'both', tr: 'bell',
+    K: [hands2([12, 68]), { ...hands2([21, 101]), ba: 10 }, { ...hands2([7, 140]), ba: 180 }] },
+  cleanPress: { name: 'Clean to press', cue: 'Hold the sides of the handle. Bring it to your chest, then press it overhead.', bell: 'both', tr: 'bell',
+    K: [hands2([9, 65]), { ...hands2([20, 103]), ba: 10 }, { ...hands2([4, 143]), ba: 180 }] },
+  rowFloor: { name: 'Bent-over rows', cue: 'Both hands on the handle. Hips back, pull the bell from the floor to your waist.', bell: 'both', tr: 'bell',
+    K: [{ h: [-20, 44], t: 68, f: [0, 3], g: [-4, 3], ...hands2([13, 21]) }, { h: [-20, 44], t: 68, f: [0, 3], g: [-4, 3], ...hands2([0, 47]) }] },
+  cleanTwo: { name: 'Cleans', cue: 'Both hands. Snap your hips and guide the bell up close, catching it at your chest.', bell: 'both', tr: 'bell', st: [0, 2],
+    K: [{ ...HINGE, a: A(-138, 40), b: A(-138, 40), ba: -45 }, { h: [-3, 62], t: 8, ...hands2([17, 76]), ba: 15 }, { ...hands2([19, 99]), ba: 10 }] },
+  pullHinge: { name: 'High pulls', cue: 'Snap your hips, then pull the bell close to your upper chest. Elbows out.', bell: 'both', tr: 'bell', st: [0, 2],
+    K: [{ ...HINGE, a: A(-132, 40), b: A(-132, 40), ab: 0.35, bb: 0.35, ba: -40 }, { h: [-3, 62], t: 10, ...hands2([14, 72]), ab: 0.35, bb: 0.35 }, { ...hands2([16, 100]), ab: 0.35, bb: 0.35 }] },
+  pushPress: { name: 'Push presses', cue: 'Bell at your chest, both hands. Small knee dip, then drive it overhead.', bell: 'both', tr: 'bell',
+    K: [{ h: [-7, 51], t: 6, ...hands2([17, 88]), ba: 10 }, { ...hands2([4, 143]), ba: 180 }] },
+  bellPush: { name: 'Push-ups on the bell', cue: 'Set the bell down and grip the handle with both hands. Lower your chest to it.', bell: 'both', tr: 's',
+    K: [plank(56, hands2([28, 21])), plank(35, hands2([28, 21]))] },
+
+  // kneeling, both knees down
+  halo: { name: 'Halos', cue: 'Kneel tall. Circle the bell around your head and keep it high.', bell: 'both', front: 1, kneel: 1, loop: 1, ms: 240, tr: 'bell', key: 0, st: [6, 0, 2],
+    K: ring(8, o => { const x = Math.cos(o) * 24, y = 90 + Math.sin(o) * 14; return { h: [0, 34], a: [x + 7, y - 2], b: [x - 7, y - 2], bell: [x, y], z: Math.sin(o) > 0.15 ? -1 : 1 }; }) },
+  graveDigger: { name: 'Grave diggers', cue: 'Kneel tall. Lift the bell from your waist to one shoulder, back to the middle, then to the other.', bell: 'both', front: 1, kneel: 1, loop: 1, ms: 650, tr: 'bell', trk: 1, key: 1, st: [0, 1, 3],
+    K: [0, 1, 0, -1].map(d => d ? { h: [0, 34], t: 6 * d, a: [22 * d + 4, 84], b: [22 * d - 4, 84], bell: [28 * d, 95] } : { h: [0, 34], a: [5, 42], b: [-5, 42], bell: [0, 30] }) },
+  atw: { name: 'Around the worlds', cue: 'Kneel tall. Pass the bell around your waist, switching hands in front and behind.', bell: 'both', front: 1, kneel: 1, loop: 1, ms: 220, tr: 'bell', key: 7, st: [6, 0, 3],
+    K: ring(8, o => circleHips(o, 28)) },
+  oblique: { name: 'Oblique pulls', cue: 'Kneel tall, bell in one hand. Lean toward it, then pull back up with your side.', bell: 'one', front: 1, kneel: 1, tr: 'bell',
+    K: [{ h: [0, 34], a: [20, 38], b: [-20, 38] }, { h: [0, 34], t: 24, a: [32, 29], b: [-8, 42] }] },
+
+  // sitting, leaning back on your hands, seen from above; the circle is the object
+  overRaise: { name: 'Leg raises', cue: 'Legs together and straight. Lift both over the object to the other side, then back.', ...SIT, tr: 'f', st: [0, 1, 2],
+    K: [{ ...PROP, kb: 0, f: [27, 5], g: [17, 4] }, { ...PROP, kb: 0, f: [5, 17], g: [-5, 17] }, { ...PROP, kb: 0, f: [-17, 4], g: [-27, 5] }] },
+  aroundExt: { name: 'Leg extensions', cue: 'Tuck your knees in the middle, push both legs out to one side of the object, tuck, then the other side.', ...SIT, tr: 'f', trk: 1, loop: 1, ms: 700, key: 1, st: [0, 1, 3],
+    K: [{ ...PROP, ...TUCK }, { ...PROP, f: [27, 5], g: [17, 4] }, { ...PROP, ...TUCK }, { ...PROP, f: [-17, 4], g: [-27, 5] }] },
+  splitRaise: { name: 'Split-leg raises', cue: 'Start with a leg on each side of the object. Lift both until they meet over the top, then lower wide.', ...SIT, tr: 'f', key: 0,
+    K: [{ ...PROP, kb: 0, f: [27, 6], g: [-27, 6] }, { ...PROP, kb: 0, f: [5, 17], g: [-5, 17] }] },
+  splitExt: { name: 'Split-leg extensions', cue: 'Tuck your knees in the middle, then push your legs out wide, one on each side of the object.', ...SIT, tr: 'f',
+    K: [{ ...PROP, ...TUCK }, { ...PROP, f: [27, 6], g: [-27, 6] }] },
+
+  // the standing foot never leaves the floor
+  tapPlain: { name: 'Chair taps', cue: 'Lift one knee and tap the chair seat with your foot. Other foot stays on the floor. Switch legs.', ...TAP,
+    K: taps({ ...hands2([4, 64]) }, { ...hands2([4, 64]) }) },
+  tapChest: { name: 'Chair taps, chest opener', cue: 'Arms straight out in front. Pull your elbows back as your foot taps, then reach forward again.', ...TAP,
+    K: taps({ a: [39, 103], b: [38, 103] }, { a: [12, 86], b: [11, 86] }) },
+  tapOver: { name: 'Chair taps, arms overhead', cue: 'Lift both arms straight overhead as your foot taps. Lower them as it comes down.', ...TAP,
+    K: taps({ a: A(-84, 40), b: A(-86, 40) }, { a: A(86, 40), b: A(83, 40) }) },
+  tapClap: { name: 'Chair taps, clap under', cue: 'Clap your hands under your raised thigh at the top of each tap. Switch legs.', ...TAP,
+    K: taps({ ...hands2([4, 64]) }, { t: 30, c: -4, ...hands2([19, 57]) }, [26, 42]) },
+
+  proneW: { name: 'W raises', cue: 'Face down, wide grip on the handle. Lift it and pull your elbows back toward your ribs to make a W.', front: 1, above: 1, prop: 'stick', tr: 'a',
+    K: [{ a: [31, 138], b: [-31, 138], e: [21, 121], f: [9, 3], g: [-9, 3] }, { a: [32, 110], b: [-32, 110], e: [26, 91], f: [9, 3], g: [-9, 3] }] },
+  proneRow: { name: 'Row extensions', cue: 'Face down. Lift your chest as you pull the handle in to your chest, then reach back out.', prop: 'rod', tr: 'a',
+    K: [{ ...PRONE, ...hands2([71, 6]) }, { ...PRONE, t: 66, c: 3, ...hands2([46, 18]) }] },
+  proneY: { name: 'Y raises', cue: 'Face down, arms straight and wide. Lift the handle with your chest staying down.', prop: 'rod', tr: 'a',
+    K: [{ ...PRONE, a: A(-6, 40), b: A(-6, 40) }, { ...PRONE, a: A(26, 40), b: A(26, 40) }] },
+
   hornCurl: { name: 'Horn curls', cue: 'Hold the sides of the handle. Curl to your chest, elbows tucked in.', bell: 'both', tr: 'bell',
     K: [hands2([9, 65]), hands2([32, 84]), hands2([21, 103])] },
-  standRow: { name: 'Standing rows', cue: 'Lean forward, back flat. Pull the bell up to your ribs.', bell: 'both', tr: 'bell',
-    K: [{ h: [-14, 58], t: 48, ...hands2([18, 47]) }, { h: [-14, 58], t: 48, ...hands2([4, 66]) }] },
-  highPull: { name: 'High pulls', cue: 'Pull the bell to chest height. Elbows go up and out.', bell: 'both', front: 1, tr: 'bell',
-    K: [{ ...WIDE, a: [5, 62], b: [-5, 62], e: [16, 84] }, { ...WIDE, a: [5, 99], b: [-5, 99], e: [30, 109] }] },
-  triExt: { name: 'Tricep extensions', cue: 'Bell overhead. Bend only your elbows to lower it behind your head, then press up.', bell: 'both', tr: 'bell',
-    K: [{ ...hands2([-17, 116]), ba: -25 }, { ...hands2([-10, 134]), ba: -95 }, { ...hands2([4, 143]), ba: -180 }] },
-  hammerCurl: { name: 'Hammer curls', cue: 'Palms face in. Curl up without swinging your body.', bell: 'both', tr: 'bell', bo: 4,
-    K: [hands2([9, 65]), hands2([33, 84]), hands2([20, 105])] },
-  sideSwing: { name: 'Side swings', cue: 'One hand, bell outside your leg. Snap your hips to swing it up.', bell: 'one', tr: 'bell', hold: 60,
-    K: [{ ...HINGE, a: A(-142, 40), b: A(-100, 40), ba: -55 }, { a: A(-5, 40), b: A(-95, 40), ba: 80 }] },
   rdlPull: { name: 'Deadlift to high pull', cue: 'Push hips back, bell close to your legs. Stand up and pull it to your chest.', bell: 'both', tr: 'bell', st: [0, 2],
     K: [{ h: [-16, 56], t: 68, f: [0, 3], g: [-4, 3], ...hands2([17, 34]), ab: 0.35, bb: 0.35 }, { h: [-4, 61], t: 18, ...hands2([12, 64]), ab: 0.35, bb: 0.35 }, { ...hands2([16, 98]), ab: 0.35, bb: 0.35 }] },
-  atw: { name: 'Around the worlds', cue: 'Pass the bell around your waist, hand to hand. Keep hips still. Switch direction halfway.', bell: 'both', front: 1, loop: 1, ms: 220, tr: 'bell', key: 7, st: [6, 0, 3],
-    K: ring(8, o => circleHips(o)) },
-  atwChop: { name: 'Around the world + chop', cue: 'One lap around your waist, then lift it high on one side and chop down across to the other.', bell: 'both', front: 1, loop: 1, ms: 260, tr: 'bell', key: 9, st: [5, 9, 11],
-    K: [...ring(8, o => circleHips(o + Math.PI)), { ...WIDE, ...hands2([24, 74]), bell: [30, 64] }, { ...WIDE, t: 6, a: [26, 124], b: [20, 124], bell: [26, 134] }, { ...WIDE, a: [4, 92], b: [-2, 92], bell: [1, 84] }, { ...WIDE, h: [-2, 54], t: -14, a: [-20, 46], b: [-26, 46], bell: [-25, 35] }] },
-  curlThrow: { name: 'Curl to overhead', cue: 'Curl the bell, then drive it straight up overhead. Keep hold of it until you have watched the reel.', bell: 'both', tr: 'bell',
-    K: [hands2([9, 65]), { ...hands2([21, 103]), ba: 10 }, { ...hands2([4, 143]), ba: 180 }] },
   crushPress: { name: 'Crush-grip press', cue: 'Squeeze the round part between your palms. Press from chest to overhead.', bell: 'both', bo: 0, tr: 'bell',
     K: [hands2([19, 92]), hands2([5, 142])] },
-  halo: { name: 'Halos', cue: 'Circle the bell around your head. Keep it close. Switch direction halfway.', bell: 'both', front: 1, loop: 1, ms: 240, tr: 'bell', key: 0, st: [6, 0, 2],
-    K: ring(8, o => { const x = Math.cos(o) * 24, y = 118 + Math.sin(o) * 14; return { ...WIDE, a: [x + 7, y - 2], b: [x - 7, y - 2], bell: [x, y], z: Math.sin(o) > 0.15 ? -1 : 1 }; }) },
-  graveDigger: { name: 'Grave diggers', cue: 'Like shoveling. Dip and scoop low on one side, then lift across to the other shoulder.', bell: 'both', front: 1, tr: 'bell', st: [0, 2],
-    K: [{ h: [-4, 44], t: -24, f: [20, 3], g: [-20, 3], a: [-24, 42], b: [-31, 42], bell: [-30, 30] }, { h: [0, 55], t: -6, f: [20, 3], g: [-20, 3], a: [6, 70], b: [0, 70], bell: [4, 59] }, { h: [2, 61], t: 8, f: [20, 3], g: [-20, 3], a: [31, 104], b: [24, 102], bell: [32, 112], ba: 0 }] },
-  oblique: { name: 'Oblique pulls', cue: 'Bell in one hand. Lean to that side, then use your waist to pull back up.', bell: 'one', front: 1, tr: 'bell',
-    K: [{ ...WIDE, t: 24, a: [34, 57], b: [14, 122] }, { ...WIDE, t: -7, a: [14, 66], b: [-16, 121] }] },
   row: { name: 'Rows', cue: 'Hinge forward, back flat. Pull the bell to your hip.', bell: 'one', tr: 'bell',
     K: [{ h: [-14, 58], t: 58, a: [22, 42], b: [6, 44] }, { h: [-14, 58], t: 58, a: [2, 62], b: [6, 44] }] },
-  clean: { name: 'Cleans', cue: 'Hike the bell back, stand tall, and guide it up close to your body to your shoulder.', bell: 'one', tr: 'bell', st: [0, 2],
-    K: [{ ...HINGE, a: A(-138, 40), b: A(-100, 40), ba: -45 }, { h: [-2, 62], a: [18, 78], b: [-3, 65], ba: 40 }, { a: [14, 100], b: [-3, 65], ba: 40 }] },
   swing: { name: 'Swings', cue: 'Hips back, then snap them forward. Arms stay loose. Bell floats to chest height.', bell: 'both', tr: 'bell', hold: 40,
     K: [{ ...HINGE, a: A(-142, 40), b: A(-142, 40), ba: -55 }, { a: A(-5, 40), b: A(-5, 40), ba: 80 }] },
   amSwing: { name: 'American swings', cue: 'Same hip snap as a swing, but the bell goes all the way overhead.', bell: 'both', tr: 'bell', hold: 40, st: [0, 2],
     K: [{ ...HINGE, a: A(-142, 40), b: A(-142, 40), ba: -55 }, { h: [-3, 61], t: 8, a: A(-28, 40), b: A(-28, 40), ba: 62 }, { a: A(84, 40), b: A(84, 40), ba: 172 }] },
   thruster: { name: 'Thrusters', cue: 'Squat with the bell at your chest. Stand up hard and press overhead in one move.', bell: 'both', tr: 'bell',
     K: [{ h: [-22, 32], t: 26, ...hands2([14, 76]) }, { ...hands2([4, 143]), ba: 180 }] },
-  pushPress: { name: 'Push presses', cue: 'Small knee dip, then drive up and press the bell overhead.', bell: 'one', tr: 'bell',
-    K: [{ h: [-7, 51], t: 6, a: [13, 91], b: [-4, 53], ba: 40 }, { a: [4, 143], b: [-3, 65], ba: -40 }] },
-  cleanPress: { name: 'Clean to press', cue: 'Bring the bell up to your shoulder, pause, then press overhead.', bell: 'one', tr: 'bell',
-    K: [{ ...HINGE, a: [4, 35], b: A(-100, 40) }, { a: [14, 100], b: [-3, 65], ba: 40 }, { a: [4, 143], b: [-3, 65], ba: -40 }] },
   woodChop: { name: 'Kneeling wood chops', cue: 'One knee down. Chop the bell from high on one side to low on the other.', bell: 'both', tr: 'bell', st: [0, 2],
     K: [{ h: [-4, 34], t: -4, f: [25, 3], g: [-34, 5], ...hands2([-20, 104]), ba: -150 }, { h: [-4, 34], t: 4, f: [25, 3], g: [-34, 5], ...hands2([24, 90]), ba: 40 }, { h: [-4, 34], t: 24, f: [25, 3], g: [-34, 5], ...hands2([30, 42]), ba: 20 }] },
   pushup: { name: 'Push-ups', cue: 'Body in one straight line. Chest down, then push up.', tr: 's',
     K: [plank(HIGH), plank(14)] },
-  closePush: { name: 'Close-grip push-ups', cue: 'Hands close together under your chest. Elbows brush your sides.', tr: 's',
+  closePush: { name: 'Close-grip push-ups', cue: 'Hands close, on either side of the bell. Lower your chest, then push up.', tr: 's',
     K: [plank(HIGH, { a: [31, 2], b: [31, 2] }), plank(14, { a: [31, 2], b: [31, 2] })] },
-  squat: { name: 'Squats', cue: 'Sit back and down, heels on the floor. Stand back up.', tr: 'h',
-    K: [{ a: [10, 66], b: [8, 66] }, { h: [-24, 30], t: 30, a: A(5, 40), b: A(5, 40) }] },
+  squat: { name: 'Squats', cue: 'Arms straight out. Sit back and down, then stand back up.', tr: 'h',
+    K: [{ a: A(0, 40), b: A(0, 40) }, { h: [-24, 30], t: 30, a: A(5, 40), b: A(5, 40) }] },
 
   crunch: { name: 'Crunches', cue: 'Knees bent. Lift your shoulders off the floor. Do not pull on your neck.', tr: 'hd',
     K: [{ ...LIE, f: [34, 3], g: [32, 3], ...headHands([0, 8], -90) }, { ...LIE, t: -66, n: 14, c: -5, f: [34, 3], g: [32, 3], ...headHands([0, 8], -66, 14) }] },
-  legRaise: { name: 'Leg raises', cue: 'Legs straight, low back pressed down. Raise, then lower slowly.', tr: 'f',
+  legRaise: { name: 'Leg raises', cue: 'Hands by your hips. Lift both legs straight up, then lower without touching the floor.', tr: 'f',
     K: [{ ...LIE, f: A(4, 60), g: A(4, 60) }, { ...LIE, f: A(84, 60), g: A(84, 60) }] },
-  twist: { name: 'Russian twists', cue: 'Sit leaning back. Turn and tap the floor on one side, then the other.', tr: 'a',
-    K: [{ h: [0, 8], t: -32, f: [40, 16], g: [37, 15], ...hands2([8, 40]) }, { h: [0, 8], t: -32, f: [40, 16], g: [37, 15], a: [-6, 9], b: [-3, 11] }] },
-  legExt: { name: 'Leg extensions', cue: 'Pull your knees in, then push both legs out straight without touching the floor.', tr: 'f',
-    K: [{ ...LIE, f: [24, 30], g: [22, 30] }, { ...LIE, f: [58, 14], g: [57, 14] }] },
-  splitRaise: { name: 'Split-leg raises', cue: 'Legs apart on either side of a tall object. Raise both, clear the top, and lower.', prop: 'bottle', tr: 'f',
-    K: [{ ...LIE, f: A(-2, 60), g: A(8, 60) }, { ...LIE, f: A(64, 60), g: A(74, 60) }] },
-  splitExt: { name: 'Split-leg extensions', cue: 'Knees in, then push your legs out past the object, one on each side.', prop: 'bottle', tr: 'f',
-    K: [{ ...LIE, f: [20, 34], g: [24, 38] }, { ...LIE, f: A(2, 60), g: A(12, 60) }] },
-  suitcase: { name: 'Suitcase crunches', cue: 'Start stretched out. Fold up so your knees and chest meet, then open again.', tr: 'f',
-    K: [{ ...LIE, t: -84, f: [58, 13], g: [57, 13], ...hands2([-8, 15]) }, { h: [0, 8], t: -44, c: -3, f: [27, 25], g: [25, 25], ...hands2([8, 33]) }] },
   scissor: { name: 'Scissor kicks', cue: 'Legs straight. One goes up as the other goes down, then swap.', hold: 0, ms: 600, tr: 'f',
     K: [{ ...LIE, f: A(6, 60), g: A(52, 60) }, { ...LIE, f: A(52, 60), g: A(6, 60) }] },
   criss: { name: 'Criss-crosses', cue: 'Legs straight and just off the floor. Cross one over the other, then swap.', front: 1, above: 1, hold: 0, ms: 600,
     K: [{ f: [20, 4], g: [-20, 4], a: [22, 66], b: [-22, 66] }, { f: [-11, 6], g: [11, 4], a: [22, 66], b: [-22, 66] }] },
-  reverse: { name: 'Reverse crunches', cue: 'Knees bent over your hips. Curl your hips off the floor toward your chest.', tr: 'h',
-    K: [{ ...LIE, f: [30, 37], g: [28, 37] }, { h: [-2, 21], t: -108, c: -4, ...hands2([-6, 4]), f: [3, 58], g: [1, 58] }] },
   bicycle: { name: 'Bicycle crunches', cue: 'Elbow to the opposite knee while the other leg goes straight. Swap sides.', hold: 60, ms: 750, tr: 'f',
     K: [{ ...LIE, t: -62, c: -4, n: 10, f: [24, 26], g: A(8, 60), ...headHands([0, 8], -62, 10) }, { ...LIE, t: -62, c: -4, n: 10, f: A(8, 60), g: [24, 26], ...headHands([0, 8], -62, 10) }] },
   flutter: { name: 'Flutter kicks', cue: 'Legs straight and low. Small, quick kicks up and down.', hold: 0, ms: 280,
     K: [{ ...LIE, f: A(4, 60), g: A(20, 60) }, { ...LIE, f: A(20, 60), g: A(4, 60) }] },
-  standCrunch: { name: 'Standing crunches', cue: 'Hands by your head. Bring one knee up to the opposite elbow. Alternate.', tr: 'f',
+  standCrunch: { name: 'Standing crunches', cue: 'Hands by your head. Bring one knee up to the elbow on the same side. Alternate.', tr: 'f',
     K: [headHands([0, 62], 0), { t: 20, n: 10, c: -4, f: [20, 38], ...headHands([0, 62], 20, 10) }] },
   climber: { name: 'Mountain climbers', cue: 'Push-up position. Drive one knee to your chest, then switch fast.', hold: 0, ms: 420, tr: 'f',
     K: [plank(HIGH), plank(HIGH, { f: [3, 10] })].map((k, i) => i ? k : { ...k, g: [3, 10] }) },
-  wideClimber: { name: 'Wide climbers', cue: 'Step one foot up outside your hand, then switch.', hold: 40, ms: 560, tr: 'f',
-    K: [plank(HIGH, { g: [27, 3] }), plank(HIGH, { f: [27, 3] })] },
-  spider: { name: 'Spider-Mans', cue: 'Stay low. Bring your knee out to the elbow on the same side, then switch.', hold: 120, ms: 750, tr: 'f',
-    K: [plank(28, { g: [-2, 8], b: [46, 2], a: [34, 2] }), plank(28, { f: [-2, 8], a: [46, 2], b: [34, 2] })] },
 
   plank: { name: 'Plank', cue: 'On your forearms, body straight. Squeeze your stomach and breathe.', K: [plank(LOW, FORE)] },
   reversePlank: { name: 'Reverse plank', cue: 'Face up, hands behind you. Lift your hips until your body is straight.', tr: 'h',
     K: [{ h: [-2, 10], t: -52, a: [-38, 2], b: [-39, 2], f: [57, 4], g: [56, 4] }, { h: [6, 26], t: -69, a: [-34, 2], b: [-35, 2], f: [62, 4], g: [61, 4] }] },
-  hipDip: { name: 'Hip dips', cue: 'Forearm plank. Rock your hips side to side toward the floor.', front: 1, above: 1, ms: 800, hold: 80, tr: 'h',
+  hipDip: { name: 'Hip dips', cue: 'Forearm plank. Roll one hip down toward the floor, then the other.', front: 1, above: 1, ms: 800, hold: 80, tr: 'h',
     K: [-1, 1].map(d => ({ h: [11 * d, 64], t: -15 * d, a: [11, 126], b: [-11, 126], f: [7, 4], g: [-7, 4] })) },
   shoulderTap: { name: 'Shoulder taps', cue: 'Push-up position. Tap one shoulder with the opposite hand. Keep hips still.', hold: 100, ms: 600, key: 1, tr: 'a',
     K: [plank(HIGH), plank(HIGH, { a: [41, 30] })] },
   plankUp: { name: 'Plank push-ups', cue: 'Go from forearms up to your hands, one arm at a time, then back down.', hold: 160, st: [0, 1, 2], tr: 's',
     K: [plank(LOW, FORE), plank(32, { a: [38, 2], b: [57, 2] }), plank(HIGH)] },
-  sidePlank: { name: 'Side plank', cue: 'On one forearm, feet stacked. Hips high, body straight.', K: [plank(LOW, { a: [58, 2], b: A(90, 40) })] },
-  sideDip: { name: 'Side plank dips', cue: 'From a side plank, lower your hips, then lift them back up.', tr: 'h',
-    K: [plank(LOW, { a: [58, 2], b: A(90, 40), kb: 0 }), plank(LOW, { a: [58, 2], b: A(90, 40), kb: 0 }, 9)] },
   reachThru: { name: 'Side plank reach-throughs', cue: 'From a side plank, sweep your top arm under your body, then reach back up.', tr: 'b',
     K: [plank(LOW, { a: [58, 2], b: A(90, 40) }), plank(LOW, { a: [58, 2], b: [14, 9] })] },
 
-  stepUp: { name: 'Chair step-ups', cue: 'Whole foot on a sturdy chair. Push through that heel and stand tall.', prop: 'chair', tr: 'hd', st: [0, 2],
-    K: [{ h: [0, 61], t: 12, f: [30, 33], g: [-4, 3], a: [-4, 68], b: [16, 72] }, { h: [20, 80], t: 12, f: [30, 33], g: [2, 32], a: [22, 86], b: [22, 86] }, { h: [30, 92], t: 0, f: [32, 33], g: [27, 33], a: [34, 95], b: [28, 95] }] },
-  handle: { name: 'Mop-handle posture moves', cue: 'Lie face down and hold a mop handle out in front. The reel shows three moves. Watch it first.', front: 1, above: 1, prop: 'stick',
-    K: [{ a: [22, 134], b: [-22, 134], f: [9, 3], g: [-9, 3] }] },
 };
 
 // m() = one move. n = reps (array = per round), secs = timed hold, side = per side.
@@ -453,46 +496,50 @@ const TYPES = [['all', 'All'], ['kettlebell', 'Kettlebell'], ['core', 'Core'], [
 
 // cap = minutes on the clock, rounds = target rounds, rest = seconds between rounds
 const ROUTINES = [
-  { id: 'kb-arms', group: 'kb-upper', name: 'Kettlebell arms', by: '60day6pac', url: reel('DhgQ4xRSOII'), mins: 20, cap: 20, bell: 1, gear: 'Kettlebell and a towel', fig: 'hornCurl',
-    how: 'As many rounds as you can in 20 minutes.', note: 'The creator uses a 26 lb (12 kg) bell and a towel. Check the reel for how the towel is used.',
-    moves: [m('hornCurl', 20), m('standRow', 20), m('highPull', 20), m('triExt', 20), m('hammerCurl', 20)] },
+  { id: 'kb-arms', group: 'kb-upper', name: 'Kettlebell arms', by: '60day6pac', url: reel('DhgQ4xRSOII'), mins: 20, cap: 20, bell: 1, gear: 'Kettlebell and a dish towel', fig: 'hornCurl',
+    how: 'As many rounds as you can in 20 minutes.', note: 'The creator uses a 26 lb (12 kg) bell. Thread the towel through the handle for every move after the horn curls. The reel doesn’t say if hammer curls are 20 per arm.',
+    moves: [m('hornCurl', 20), m('rowTowel', 20), m('pullTowel', 20), m('triExt', 20), m('hammerCurl', 20)] },
   { id: 'one-bell', group: 'kb-upper', name: 'One bell, five moves', by: 'garrettmerrill_', url: reel('Dgor6fPBz2o'), mins: 20, cap: 20, bell: 1, gear: 'Kettlebell', fig: 'woodChop',
-    how: 'About 20 minutes. Get at least 3 rounds.',
-    moves: [m('hornCurl', 15), m('cleanPress', 10), m('row', 9, { side: 1 }), m('closePush', 10), m('pushup', 15), m('woodChop', 10, { side: 1 })] },
+    how: '20 minutes. Get at least 3 rounds.',
+    note: 'For rows, do 3 on each arm and repeat until you have 9 each.',
+    moves: [m('hornCurl', 15), m('cleanPress', 10), m('row', 9, { side: 1, label: '3 at a time' }), m('closePush', 10), m('pushup', 15), m('woodChop', 10, { side: 1 })] },
   { id: 'dont-drop', group: 'kb-full', name: 'Don’t drop the bell', by: 'dadversus40', url: reel('DhQOf79R7P-'), mins: 20, cap: 20, bell: 1, gear: 'Kettlebell', fig: 'atwChop',
-    how: 'As many rounds as you can in 20 to 25 minutes, without putting the bell down.', note: 'The creator does this every 2 to 3 days.',
-    moves: [m('sideSwing', 10), m('rdlPull', 5), m('atwChop', 10), m('curlThrow', 5), m('crushPress', 5)] },
+    how: 'As many rounds as you can in 20 minutes, or 25 if you have it in you. Rest when you need to.', note: 'The creator does this every 2 to 3 days.',
+    moves: [m('sideSwing', 10, { unit: 'reps, 5 each way' }), m('rdlPull', 5), m('atwChop', 10, { unit: 'reps, 5 each way' }), m('curlThrow', 5), m('crushPress', 5)] },
   { id: 'complex', group: 'kb-full', name: 'Kettlebell complex', by: 'apapakle', url: reel('DfsZoFnxWw2'), rounds: 4, rest: 120, bell: 1, gear: 'Kettlebell', fig: 'swing',
     how: '4 rounds. Rest 2 minutes after each round.',
-    moves: ['row', 'clean', 'swing', 'highPull', 'amSwing', 'thruster', 'pushPress', 'pushup'].map(x => m(x, 5)) },
-  { id: 'kb-core', group: 'kb-core', name: 'Kettlebell core', by: 'justin_mraz_', url: reel('DhMVIIZOxGL'), rounds: 4, bell: 1, gear: 'Kettlebell', fig: 'halo',
-    how: '4 rounds at your own pace.',
-    moves: [m('halo', 20), m('graveDigger', 20), m('atw', 20), m('oblique', 20, { side: 1 })] },
-  { id: 'abs-10', group: 'core', name: '10-minute abs', by: 'dailyrepsjonny', url: reel('Dg_uXxix3Vj'), mins: 10, rounds: 2, fig: 'twist',
+    note: 'Both hands on the bell for everything. Pick a weight you can control through all eight moves, and only set it down for the push-ups.',
+    moves: ['rowFloor', 'cleanTwo', 'swing', 'pullHinge', 'amSwing', 'thruster', 'pushPress', 'bellPush'].map(x => m(x, 5)) },
+  { id: 'kb-core', group: 'kb-core', name: 'Kettlebell core', by: 'justin_mraz_', url: reel('DhMVIIZOxGL'), rounds: 4, bell: 1, gear: 'Kettlebell and something soft to kneel on', fig: 'halo',
+    how: '4 rounds at your own pace. Everything is done kneeling.',
+    moves: [m('halo', 20), m('graveDigger', 20, { tot: 1 }), m('atw', 20), m('oblique', 20, { side: 1 })] },
+  { id: 'abs-10', group: 'core', name: '10-minute abs', by: 'dailyrepsjonny', url: reel('Dg_uXxix3Vj'), mins: 10, rounds: 2, fig: 'crunch',
     how: '2 sets. The second set has fewer reps.',
-    moves: [m('crunch', [22, 12]), m('legRaise', [25, 18]), m('twist', [20, 18])] },
-  { id: 'lower-abs', group: 'core', name: 'Lower abs', by: '60day6pac', url: reel('Dg1AAzYxjS0'), alt: ['Water bottle version', reel('DfLAi5Dyldc')], mins: 20, cap: 20, gear: 'Something tall, like a water bottle', fig: 'splitRaise',
-    how: 'As many rounds as you can in 20 minutes.',
-    moves: [m('legRaise', 10), m('legExt', 10), m('splitRaise', 10), m('splitExt', 10)] },
+    moves: [m('crunch', [22, 12]), m('legRaise', [25, 18]), m('twist', [20, 18], { tot: 1 })] },
+  { id: 'lower-abs', group: 'core', name: 'Lower abs', by: '60day6pac', url: reel('Dg1AAzYxjS0'), alt: ['Water bottle version', reel('DfLAi5Dyldc')], mins: 20, cap: 20, gear: 'Something tall to set between your feet', fig: 'splitRaise',
+    how: 'As many rounds as you can in 20 minutes. Sit leaning back on your hands the whole time.',
+    note: 'One tall object or two water bottles both work. Shorter is easier to clear.',
+    moves: [m('overRaise', 10), m('aroundExt', 10), m('splitRaise', 10), m('splitExt', 10)] },
   { id: 'core-8', group: 'core', name: 'Eight-move core', by: '60day6pac', url: reel('DgnLPYezO1s'), mins: 20, cap: 20, fig: 'suitcase',
     how: 'As many rounds as you can in 20 minutes.',
-    moves: [m('suitcase', 20), m('legRaise', 20), m('scissor', 20), m('criss', 20), m('reverse', 20), m('climber', 10), m('wideClimber', 10), m('spider', 10)] },
+    moves: [m('suitcase', 20), m('legRaise', 20), m('scissor', 20, { tot: 1 }), m('criss', 20, { tot: 1 }), m('reverse', 20), m('climber', 10, { tot: 1 }), m('wideClimber', 10, { tot: 1 }), m('spider', 10, { tot: 1 })] },
   { id: 'core-5', group: 'core', name: 'Five-lap core', by: '60day6pac', url: reel('DgGzf5rx2tL'), mins: 20, cap: 20, rounds: 5, fig: 'bicycle',
     how: '5 laps in 20 minutes.',
-    moves: ['suitcase', 'bicycle', 'legRaise', 'climber', 'wideClimber', 'spider'].map(x => m(x, 20)) },
+    moves: [m('suitcase', 20), m('bicycle', 20, { tot: 1 }), m('legRaise', 20), m('climber', 20, { tot: 1 }), m('wideClimber', 20, { tot: 1 }), m('spider', 20, { tot: 1 })] },
   { id: 'core-stand', group: 'core', name: 'Stand, then floor', by: '60day6pac', url: reel('DfgjA3XxpNK'), mins: 20, cap: 20, fig: 'standCrunch',
     how: 'As many rounds as you can in 20 minutes.',
-    moves: [m('standCrunch', 30), m('legRaise', 20), m('flutter', 20), m('climber', 20), m('wideClimber', 20)] },
+    moves: [m('standCrunch', 30, { tot: 1 }), m('legRaise', 20), m('flutter', 20, { tot: 1 }), m('climber', 20, { tot: 1 }), m('wideClimber', 20, { tot: 1 })] },
   { id: 'planks', group: 'plank', name: 'Plank circuit', by: '60day6pac', url: reel('DgWHYzIxUhU'), mins: 20, cap: 20, fig: 'sidePlank',
     how: '30 seconds each, switching by itself. Keep going for 20 minutes.',
     moves: [hold('reversePlank'), hold('hipDip'), hold('shoulderTap'), hold('plankUp'), hold('plank'),
-      hold('sidePlank', 'left'), hold('sideDip', 'left'), hold('reachThru', 'left'), hold('sidePlank', 'right'), hold('sideDip', 'right'), hold('reachThru', 'right')] },
-  { id: 'steps', group: 'daily', name: 'Chair step-ups', by: 'lorenzo_berserk', url: reel('DcyrCrRRY6O'), mins: 30, rounds: 1, goal: 30, gear: 'Sturdy chair', fig: 'stepUp',
-    how: '4 sets of 100, a different step-up style each set. Every day for 30 days.', note: 'The reel shows the four styles. Put the chair against a wall.',
-    moves: [1, 2, 3, 4].map(i => m('stepUp', 100, { label: 'style ' + i })) },
-  { id: 'daily-30', group: 'daily', name: '30-minute daily', by: 'lorenzo_berserk', url: reel('DcO60PMhOga'), mins: 30, cap: 30, gear: 'Sturdy chair and a mop handle', fig: 'handle',
-    how: 'Keep doing rounds for 30 minutes.', note: 'The third mop-handle move and its reps were not clear, so watch the reel for those.',
-    moves: [m('pushup', 10), m('squat', 10), m('handle', null), m('stepUp', 10, { label: 'each style' })] },
+      ...['sidePlank', 'sideDip', 'reachThru'].flatMap(x => [hold(x, 'left'), hold(x, 'right')])] },
+  { id: 'steps', group: 'daily', name: 'Chair step-ups', by: 'lorenzo_berserk', url: reel('DcyrCrRRY6O'), mins: 30, rounds: 1, goal: 30, gear: 'Sturdy chair', fig: 'tapPlain',
+    how: '4 styles, 100 taps each. Every day for 30 days.', note: 'One foot always stays on the floor. You tap the seat, you don’t stand on it. The reel doesn’t say if 100 is per leg or total. Put the chair against a wall.',
+    moves: ['tapPlain', 'tapChest', 'tapOver', 'tapClap'].map(x => m(x, 100)) },
+  { id: 'daily-30', group: 'daily', name: '30-minute daily', by: 'lorenzo_berserk', url: reel('DcO60PMhOga'), mins: 30, cap: 30, gear: 'Sturdy chair and a mop handle', fig: 'proneY',
+    how: 'Repeat the circuit for 30 minutes. Expect 5 or 6 rounds.', note: 'Go from push-ups to squats without a pause. For chair taps, one foot always stays on the floor.',
+    moves: [m('pushup', 10), m('squat', 10), m('proneW', 10), m('proneRow', 10), m('proneY', 10),
+      ...['tapPlain', 'tapChest', 'tapOver', 'tapClap'].map(x => m(x, 10, { tot: 1 }))] },
 ];
 const BY_ID = Object.fromEntries(ROUTINES.map(r => [r.id, r]));
 
@@ -607,10 +654,9 @@ const lbText = lb => `${lb} lb (${Math.round(lb / 2.2046)} kg)`;
 const length = r => r.mins ? `${r.mins} min` : plural(r.rounds, 'round');
 function reps(mv, round = 0) {
   if (mv.secs) return [mv.secs, 'sec'];
-  if (mv.n == null) return ['', 'Reps: see reel'];
-  return [Array.isArray(mv.n) ? mv.n[Math.min(round, mv.n.length - 1)] : mv.n, mv.side ? 'each side' : 'reps'];
+  return [Array.isArray(mv.n) ? mv.n[Math.min(round, mv.n.length - 1)] : mv.n, mv.unit || (mv.side ? 'each side' : mv.tot ? 'reps total' : 'reps')];
 }
-const repList = mv => (Array.isArray(mv.n) ? mv.n.join(', then ') : reps(mv).join(' ').trim()) + (mv.label ? `, ${mv.label}` : '');
+const repList = mv => (Array.isArray(mv.n) ? mv.n.join(', then ') + (mv.tot ? ' total' : ' reps') : reps(mv).join(' ').trim()) + (mv.label ? `, ${mv.label}` : '');
 // Competition kettlebell colors by weight
 const bellColor = lb => lb <= 21 ? '#d9508a' : lb <= 31 ? '#2f6fde' : lb <= 39 ? '#dba400' : lb <= 48 ? '#7f58c9' : lb <= 57 ? '#2c9a5a' : lb <= 66 ? '#e2711d' : '#d33a2c';
 const setBell = lb => document.documentElement.style.setProperty('--bell', bellColor(lb));
@@ -740,7 +786,7 @@ function player() {
   <div class="pfig" id="pfig"></div>
   <div class="pinfo"><h1>${s.rest ? 'Rest' : ex.name}${!s.rest && mv.label ? `, ${mv.label}` : ''}</h1>
   <div class="cnt"><b id="cnt">${s.rest ? '' : n[0]}</b><span>${s.rest ? 'sec' : n[1]}</span></div>
-  <p>${s.rest ? `Round ${s.round + 1} starts with ${ex.name.toLowerCase()}.` : ex.cue}</p>${ex.above && !s.rest ? '<p class="abv">Seen from above</p>' : ''}</div>
+  <p>${s.rest ? `Round ${s.round + 1} starts with ${ex.name.toLowerCase()}.` : ex.cue}</p>${viewTag(ex) && !s.rest ? `<p class="abv">${viewTag(ex)}</p>` : ''}</div>
   <div class="pbot"><small>${upNext}</small><div><button class="ib big" data-act="back" aria-label="Go back one move" ${!s.round && !s.i ? 'disabled' : ''}>${I.undo}</button><button class="go" data-act="done">${s.rest ? 'Skip rest' : mv.secs ? 'Skip' : 'Done'}</button></div></div>
   </main>`;
 }
@@ -781,9 +827,9 @@ function closeSheet() { stopSheet(); stopSheet = () => {}; draft = null; if ($('
 function moveSheet(rid, i) {
   const mv = BY_ID[rid].moves[i], ex = EX[mv.x], f = stepFrames(mv.x);
   openSheet(`<div class="sh"><h2>${ex.name}</h2><button class="ib" data-act="close" aria-label="Close">${I.x}</button></div>
-  <div class="mfig"></div><p class="cue">${ex.cue}</p>${ex.above ? '<p class="hint">Seen from above.</p>' : ''}
-  ${f.length > 1 ? `<div class="steps n${f.length}">${f.map((k, n) => `<figure>${still(mv.x, k, f.length > 2 ? 0.85 : 1.2, n === f.length - 1)}<figcaption>${n + 1}</figcaption></figure>`).join('')}</div>` : ''}
-  <p class="hint">${repList(mv)}. The drawing shows the standard move. <a href="${BY_ID[rid].url}" target="_blank" rel="noopener">See the reel</a> for the creator’s version.</p>`);
+  <div class="mfig"></div><p class="cue">${ex.cue}</p>${viewTag(ex) ? `<p class="hint">${viewTag(ex)}.</p>` : ''}
+  ${f.length > 1 ? `<div class="steps n${f.length}">${f.map((k, n) => `<figure>${still(mv.x, k, f.length > 2 ? 0.85 : 1.2, k === arrowStep(mv.x))}<figcaption>${n + 1}</figcaption></figure>`).join('')}</div>` : ''}
+  <p class="hint">${repList(mv)}. ${ex.guess ? 'The reel cuts away during this move, so the drawing is a best guess.' : 'Drawn from notes on the reel.'} <a href="${BY_ID[rid].url}" target="_blank" rel="noopener">Watch it</a>.</p>`);
   stopSheet(); stopSheet = animate($('.mfig'), mv.x, 1.35);
 }
 function finish() {
